@@ -19,11 +19,17 @@ const HOST = "https://public.accurate.id";
 // Pulihkan fetch asli setelah tiap test supaya mock tidak bocor ke file test
 // lain (bun test menjalankan beberapa file dalam satu proses).
 let originalFetch: typeof fetch;
+let originalConsoleError: typeof console.error;
 beforeEach(() => {
   originalFetch = globalThis.fetch;
+  // Matikan console.error biar output test bersih (logging API error hanya
+  // diuji lewat logger injectable).
+  originalConsoleError = console.error;
+  console.error = () => {};
 });
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  console.error = originalConsoleError;
 });
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -347,6 +353,207 @@ describe("TokenProvider (mode OAuth)", () => {
     ).rejects.toThrow(/Token tidak valid atau sudah kedaluwarsa/);
     expect(refreshCalls).toBe(1);
     expect(apiCalls).toBe(1);
+  });
+});
+
+describe("caching respons ringan (cacheTtlMs)", () => {
+  test("call kedua memakai cache: API tidak dipanggil lagi", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return jsonResponse(200, { s: true, d: [{ id: 1, name: "Kaos" }] });
+    });
+
+    const client = new AccurateClient(TOKEN);
+    const a = await client.call("item/list.do", "GET", {}, { cacheTtlMs: 60_000 });
+    const b = await client.call("item/list.do", "GET", {}, { cacheTtlMs: 60_000 });
+    expect(a).toEqual(b);
+    expect(apiCalls).toBe(1);
+  });
+
+  test("cache kedaluwarsa -> API dipanggil lagi", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return jsonResponse(200, { s: true, d: [{ id: apiCalls }] });
+    });
+
+    const client = new AccurateClient(TOKEN);
+    await client.call("item/list.do", "GET", {}, { cacheTtlMs: 20 });
+    await new Promise((r) => setTimeout(r, 30));
+    await client.call("item/list.do", "GET", {}, { cacheTtlMs: 20 });
+    expect(apiCalls).toBe(2);
+  });
+
+  test("params berbeda -> cache terpisah", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return jsonResponse(200, { s: true, d: [{ id: apiCalls }] });
+    });
+
+    const client = new AccurateClient(TOKEN);
+    await client.call("item/list.do", "GET", { keywords: "a" }, { cacheTtlMs: 60_000 });
+    await client.call("item/list.do", "GET", { keywords: "b" }, { cacheTtlMs: 60_000 });
+    expect(apiCalls).toBe(2);
+  });
+
+  test("POST tidak di-cache walau cacheTtlMs diset", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return jsonResponse(200, { s: true, d: [] });
+    });
+
+    const client = new AccurateClient(TOKEN);
+    await client.call("item/save.do", "POST", { name: "X" }, { cacheTtlMs: 60_000 });
+    await client.call("item/save.do", "POST", { name: "X" }, { cacheTtlMs: 60_000 });
+    expect(apiCalls).toBe(2);
+  });
+
+  test("respons s:false tidak di-cache", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return jsonResponse(200, { s: false, d: ["sesuatu"] });
+    });
+
+    const client = new AccurateClient(TOKEN);
+    await client.call("item/detail.do", "GET", { id: "1" }, { cacheTtlMs: 60_000 });
+    await client.call("item/detail.do", "GET", { id: "1" }, { cacheTtlMs: 60_000 });
+    expect(apiCalls).toBe(2);
+  });
+
+  test("clearCache menghapus isi cache", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return jsonResponse(200, { s: true, d: [{ id: apiCalls }] });
+    });
+
+    const client = new AccurateClient(TOKEN);
+    await client.call("item/list.do", "GET", {}, { cacheTtlMs: 60_000 });
+    client.clearCache();
+    await client.call("item/list.do", "GET", {}, { cacheTtlMs: 60_000 });
+    expect(apiCalls).toBe(2);
+  });
+});
+
+describe("rate limit (HTTP 429)", () => {
+  test("429 lalu sukses -> retry otomatis", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return apiCalls === 1
+        ? jsonResponse(429, { s: false, d: ["terlalu banyak"] })
+        : jsonResponse(200, { s: true, d: [{ id: 1 }] });
+    });
+
+    const client = new AccurateClient(TOKEN, { initialBackoffMs: 1 });
+    const res = await client.call("item/list.do", "GET");
+    expect(res.s).toBe(true);
+    expect(apiCalls).toBe(2);
+  });
+
+  test("429 menetap -> error ramah setelah retry habis", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      return jsonResponse(429, { s: false, d: ["terlalu banyak"] });
+    });
+
+    const client = new AccurateClient(TOKEN, {
+      maxRateLimitRetries: 1,
+      initialBackoffMs: 1,
+    });
+    await expect(client.call("item/list.do", "GET")).rejects.toThrow(
+      /Terlalu banyak permintaan/,
+    );
+    expect(apiCalls).toBe(2);
+  });
+
+  test("429 dengan header Retry-After -> menunggu sesuai header", async () => {
+    let apiCalls = 0;
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      apiCalls++;
+      if (apiCalls === 1) {
+        return new Response(JSON.stringify({ s: false, d: ["terlalu banyak"] }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "0" },
+        });
+      }
+      return jsonResponse(200, { s: true, d: [{ id: 1 }] });
+    });
+
+    // initialBackoffMs besar tapi dipakai header Retry-After (0 detik), jadi cepat.
+    const client = new AccurateClient(TOKEN, { initialBackoffMs: 10_000 });
+    const res = await client.call("item/list.do", "GET");
+    expect(res.s).toBe(true);
+    expect(apiCalls).toBe(2);
+  });
+});
+
+describe("logging error ke stderr", () => {
+  test("error API dilog dengan path/status, tanpa menyertakan token", async () => {
+    const logs: string[] = [];
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      return jsonResponse(500, { s: false, d: ["internal"] });
+    });
+
+    const client = new AccurateClient(TOKEN, { logger: (msg) => logs.push(msg) });
+    await expect(client.call("item/list.do", "GET")).rejects.toThrow(/HTTP 500/);
+    expect(logs.length).toBe(1);
+    expect(logs[0]).toContain("item/list.do");
+    expect(logs[0]).toContain("HTTP 500");
+    expect(logs[0]).not.toContain(TOKEN);
+  });
+
+  test("token invalid dilog sekali tanpa menyertakan token", async () => {
+    const logs: string[] = [];
+    installFetchMock((url) => {
+      if (url.includes("db-list.do")) return jsonResponse(200, { s: true, d: [DB] });
+      if (url.includes("open-db.do"))
+        return jsonResponse(200, { s: true, d: [], session: SESSION, host: HOST });
+      return jsonResponse(401, { error: "invalid_token" });
+    });
+
+    const client = new AccurateClient(TOKEN, { logger: (msg) => logs.push(msg) });
+    await expect(client.call("item/list.do", "GET")).rejects.toThrow(
+      /Token tidak valid/,
+    );
+    expect(logs.length).toBe(1);
+    expect(logs[0]).toContain("Token tidak valid");
+    expect(logs[0]).not.toContain(TOKEN);
   });
 });
 

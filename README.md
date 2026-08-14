@@ -3,9 +3,10 @@
 MCP server yang menghubungkan AI assistant (Claude, dll) ke data Accurate Online —
 supaya bisa ditanya langsung soal stok barang, faktur, dan laporan keuangan dalam bahasa natural.
 
-Status: MVP + OAuth flow otomatis + laporan Fase 3. Tools: `list_items`, `get_item_detail`,
-`list_sales_invoices`, `list_purchase_invoices`, `profit_loss_report`, `cash_flow_report`,
-`accounts_receivable_aging`.
+Status: MVP + OAuth flow otomatis + laporan Fase 3 + keandalan (cache ringan,
+retry rate-limit, logging error). Tools: `list_items`, `get_item_detail`,
+`list_sales_invoices`, `list_purchase_invoices`, `profit_loss_report`,
+`cash_flow_report`, `accounts_receivable_aging`.
 
 ## Kebutuhan
 
@@ -181,6 +182,6 @@ src/
 
 ## Langkah selanjutnya
 
-- Tambah caching ringan biar nggak kena rate limit (Fase 4).
 - Evaluasi tools mana yang paling sering dipakai (server sudah mencatat pemakaian
   tiap tool dan menampilkannya ke stderr saat berhenti) sebelum menambah tools baru.
+- Fase 5: publish sebagai open source (GitHub, lisensi MIT, direktori MCP server).

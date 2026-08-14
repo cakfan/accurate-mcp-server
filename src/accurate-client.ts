@@ -27,6 +27,37 @@ interface AccurateApiResponse<T = unknown> {
   };
 }
 
+interface AccurateClientOptions {
+  dbId?: string;
+  /** Jumlah percobaan ulang tambahan saat kena HTTP 429 (rate limit). Default 2. */
+  maxRateLimitRetries?: number;
+  /** Backoff awal untuk retry 429 (ms), digandakan tiap percobaan. Default 1000. */
+  initialBackoffMs?: number;
+  /** Fungsi log; default console.error (stderr). */
+  logger?: (message: string) => void;
+}
+
+interface CacheEntry {
+  value: AccurateApiResponse<unknown>;
+  expiresAt: number;
+}
+
+const MAX_CACHE_ENTRIES = 100;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Baca header Retry-After (dalam detik) jadi milidetik. Mengembalikan undefined
+// kalau header tidak ada atau bukan angka.
+function parseRetryAfter(res: Response): number | undefined {
+  const header = res.headers.get("retry-after");
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+  return Math.round(seconds * 1000);
+}
+
 // Pesan error mentah dari Accurate yang dikenal, dipetakan ke pesan ramah.
 const KNOWN_ERRORS: Record<string, string> = {
   invalid_token:
@@ -150,13 +181,28 @@ export class TokenExpiredError extends Error {
   }
 }
 
+/** Error dari respons API Accurate yang gagal (status >= 400, atau rawText/error). */
+export class ApiCallError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiCallError";
+    this.status = status;
+  }
+}
+
 export class AccurateClient {
   private tokenProvider: TokenProvider;
   private preferredDbId: number | null;
   private cached: OpenDbResult | null = null;
   private opening: Promise<OpenDbResult> | null = null;
+  private maxRateLimitRetries: number;
+  private initialBackoffMs: number;
+  private logger: (message: string) => void;
+  private responseCache = new Map<string, CacheEntry>();
 
-  constructor(tokenOrProvider: string | TokenProvider, preferredDbId?: string) {
+  constructor(tokenOrProvider: string | TokenProvider, options?: string | AccurateClientOptions) {
     if (typeof tokenOrProvider === "string") {
       if (!tokenOrProvider) {
         throw new Error(
@@ -171,7 +217,12 @@ export class AccurateClient {
     } else {
       this.tokenProvider = tokenOrProvider;
     }
-    this.preferredDbId = preferredDbId ? Number(preferredDbId) : null;
+    const opts: AccurateClientOptions =
+      typeof options === "string" ? { dbId: options } : (options ?? {});
+    this.preferredDbId = opts.dbId ? Number(opts.dbId) : null;
+    this.maxRateLimitRetries = opts.maxRateLimitRetries ?? 2;
+    this.initialBackoffMs = opts.initialBackoffMs ?? 1000;
+    this.logger = opts.logger ?? ((message) => console.error(message));
   }
 
   private get accessToken(): string {
@@ -290,7 +341,7 @@ export class AccurateClient {
     path: string,
     method: "GET" | "POST",
     params: Record<string, string>,
-  ): Promise<{ status: number; json: Record<string, unknown> }> {
+  ): Promise<{ status: number; json: Record<string, unknown>; retryAfterMs?: number }> {
     const { session, host } = await this.openDb();
 
     const headers: Record<string, string> = {
@@ -313,7 +364,8 @@ export class AccurateClient {
     // jadi kita tidak perlu handle manual di sini — cukup pastikan
     // tidak override `redirect: "manual"` di tempat lain.
     const res = await fetch(url, { method, headers, body });
-    return parseResponse(res);
+    const { status, json } = await parseResponse(res);
+    return { status, json, retryAfterMs: parseRetryAfter(res) };
   }
 
   /** Konversi respons mentah jadi hasil call() atau error ramah. */
@@ -322,20 +374,21 @@ export class AccurateClient {
     json: Record<string, unknown>,
   ): AccurateApiResponse<T> {
     if (typeof json.rawText === "string" || typeof json.error === "string") {
-      throw new Error(errorMessage(status, json));
+      throw new ApiCallError(errorMessage(status, json), status);
     }
     if (typeof json.s !== "boolean") {
       // Endpoint save.do mengembalikan {r:{...}} tanpa field s.
       return json as unknown as AccurateApiResponse<T>;
     }
     if (!json.s && status >= 400) {
-      throw new Error(errorMessage(status, json));
+      throw new ApiCallError(errorMessage(status, json), status);
     }
     return json as unknown as AccurateApiResponse<T>;
   }
 
   /**
    * Panggil satu endpoint API Accurate (bukan API Dasar).
+   * HTTP 429 (rate limit) -> retry dengan backoff hingga maxRateLimitRetries.
    * Session basi (HTTP 401) -> buka ulang database lalu retry maksimal sekali.
    * Token expired -> lempar TokenExpiredError supaya diproses di call().
    */
@@ -344,36 +397,58 @@ export class AccurateClient {
     method: "GET" | "POST",
     params: Record<string, string>,
   ): Promise<AccurateApiResponse<T>> {
-    const first = await this.rawCall(path, method, params);
+    const maxAttempts = this.maxRateLimitRetries + 1;
 
-    // Token invalid/expired -> bukan masalah session, retry tidak membantu.
-    if (first.status === 401 && first.json.error) {
-      throw new TokenExpiredError();
-    }
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const res = await this.rawCall(path, method, params);
 
-    // Session basi -> buka ulang db sekali, lalu retry sekali saja
-    // (dibatasi 1x supaya tidak rekursif tanpa batas kalau error menetap).
-    if (first.status === 401 && typeof first.json.s === "boolean" && !first.json.s) {
-      this.cached = null;
-      const second = await this.rawCall(path, method, params);
-      if (second.status === 401 && second.json.error) {
+      // Token invalid/expired -> bukan masalah session, retry tidak membantu.
+      if (res.status === 401 && res.json.error) {
         throw new TokenExpiredError();
       }
-      return this.toResult<T>(second.status, second.json);
+
+      // Rate limit -> backoff (eksponensial, atau hormati Retry-After),
+      // lalu coba lagi. Dibatasi supaya tidak nunggu tanpa batas.
+      if (res.status === 429 && attempt < maxAttempts) {
+        const waitMs = res.retryAfterMs ?? this.initialBackoffMs * 2 ** (attempt - 1);
+        this.logger(
+          `[accurate-mcp] Rate limit (HTTP 429) untuk ${method} ${path}, ` +
+            `coba lagi dalam ${waitMs}ms (percobaan ${attempt}/${maxAttempts - 1}).`,
+        );
+        await sleep(waitMs);
+        continue;
+      }
+
+      // Session basi -> buka ulang db sekali, lalu retry sekali saja
+      // (dibatasi 1x supaya tidak rekursif tanpa batas kalau error menetap).
+      if (res.status === 401 && typeof res.json.s === "boolean" && !res.json.s) {
+        this.cached = null;
+        const retry = await this.rawCall(path, method, params);
+        if (retry.status === 401 && retry.json.error) {
+          throw new TokenExpiredError();
+        }
+        return this.toResult<T>(retry.status, retry.json);
+      }
+
+      return this.toResult<T>(res.status, res.json);
     }
 
-    return this.toResult<T>(first.status, first.json);
+    // Tidak akan tercapai: loop di atas selalu return atau throw.
+    throw new Error("callCore: percobaan habis tanpa hasil.");
   }
 
-  /**
-   * Panggil endpoint API Accurate. Token expired -> minta token baru ke
-   * provider (refresh OAuth) lalu retry sekali. Token statis tidak bisa
-   * di-refresh, jadi error ramah langsung dilempar.
-   */
-  async call<T = unknown>(
+  /** Log error API ke stderr — hanya path/method/status + pesan, tidak pernah token. */
+  private logFailure(err: unknown, path: string, method: string): void {
+    const message = err instanceof Error ? err.message : String(err);
+    const status = err instanceof ApiCallError ? `HTTP ${err.status}` : "tanpa status HTTP";
+    this.logger(`[accurate-mcp] API error: ${method} ${path} → ${status}: ${message}`);
+  }
+
+  /** call() tanpa lapisan cache — menangani refresh token lalu retry sekali. */
+  private async callWithTokenRetry<T>(
     path: string,
     method: "GET" | "POST",
-    params: Record<string, string> = {},
+    params: Record<string, string>,
   ): Promise<AccurateApiResponse<T>> {
     try {
       return await this.callCore<T>(path, method, params);
@@ -382,10 +457,60 @@ export class AccurateClient {
         const refreshed = await this.tokenProvider.tryRefresh();
         if (refreshed) {
           this.cached = null;
-          return await this.callCore<T>(path, method, params);
+          try {
+            return await this.callCore<T>(path, method, params);
+          } catch (retryErr) {
+            this.logFailure(retryErr, path, method);
+            throw retryErr;
+          }
         }
       }
+      this.logFailure(err, path, method);
       throw err;
     }
+  }
+
+  /**
+   * Panggil endpoint API Accurate. Token expired -> minta token baru ke
+   * provider (refresh OAuth) lalu retry sekali. Token statis tidak bisa
+   * di-refresh, jadi error ramah langsung dilempar.
+   * Kalau options.cacheTtlMs diset (hanya untuk GET), respons sukses di-cache
+   * selama TTL itu — dipakai untuk data yang jarang berubah (master data).
+   */
+  async call<T = unknown>(
+    path: string,
+    method: "GET" | "POST",
+    params: Record<string, string> = {},
+    options: { cacheTtlMs?: number } = {},
+  ): Promise<AccurateApiResponse<T>> {
+    const ttl = options.cacheTtlMs && method === "GET" ? options.cacheTtlMs : 0;
+    if (ttl <= 0) {
+      return this.callWithTokenRetry<T>(path, method, params);
+    }
+
+    const key = `${method}:${path}:${Object.keys(params)
+      .sort()
+      .map((k) => `${k}=${params[k]}`)
+      .join("&")}`;
+    const hit = this.responseCache.get(key);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.value as AccurateApiResponse<T>;
+    }
+    if (hit) this.responseCache.delete(key);
+
+    const result = await this.callWithTokenRetry<T>(path, method, params);
+    if (result.s === true) {
+      if (this.responseCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = this.responseCache.keys().next().value;
+        if (oldest !== undefined) this.responseCache.delete(oldest);
+      }
+      this.responseCache.set(key, { value: result, expiresAt: Date.now() + ttl });
+    }
+    return result;
+  }
+
+  /** Hapus seluruh cache respons. Dipakai test dan saat konfigurasi berubah. */
+  clearCache(): void {
+    this.responseCache.clear();
   }
 }

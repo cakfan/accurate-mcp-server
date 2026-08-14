@@ -87,7 +87,7 @@ export function registerTools(server: McpServer, client: AccurateClient) {
 
         const result = await client.call<
           Array<Record<string, unknown>>
-        >("item/list.do", "GET", params);
+        >("item/list.do", "GET", params, { cacheTtlMs: 5 * 60 * 1000 });
 
         if (!result.s) {
           return {
@@ -104,6 +104,7 @@ export function registerTools(server: McpServer, client: AccurateClient) {
             "item/list-stock.do",
             "GET",
             { "sp.page": "1", "sp.pageSize": "500" },
+            { cacheTtlMs: 60 * 1000 },
           );
           if (stock.s && Array.isArray(stock.d)) {
             for (const row of stock.d) {
@@ -144,7 +145,7 @@ export function registerTools(server: McpServer, client: AccurateClient) {
       try {
         const result = await client.call("item/detail.do", "GET", {
           id: String(id),
-        });
+        }, { cacheTtlMs: 5 * 60 * 1000 });
 
         if (!result.s) {
           return {
