@@ -1,12 +1,29 @@
 # accurate-mcp-server
 
-MCP server yang menghubungkan AI assistant (Claude, dll) ke data Accurate Online —
-supaya bisa ditanya langsung soal stok barang, faktur, dan laporan keuangan dalam bahasa natural.
+MCP server yang menghubungkan AI assistant (Claude, dll.) ke data **Accurate Online**
+secara langsung — tanya soal barang, stok, faktur, dan laporan keuangan dalam
+bahasa natural, dan AI menjawabnya dengan data asli dari Accurate, bukan perkiraan.
 
-Status: MVP + OAuth flow otomatis + laporan Fase 3 + keandalan (cache ringan,
-retry rate-limit, logging error). Tools: `list_items`, `get_item_detail`,
-`list_sales_invoices`, `list_purchase_invoices`, `profit_loss_report`,
-`cash_flow_report`, `accounts_receivable_aging`.
+> Alur: pertanyaan bahasa natural → server menerjemahkannya ke panggilan API
+> Accurate → data asli dikembalikan ke AI untuk dirangkum.
+
+## Fitur
+
+- **7 tools MCP** untuk barang, faktur penjualan/pembelian, laba rugi, kas & bank, dan umur piutang.
+- **Login OAuth otomatis** (`bun run login`) — sekali login, token di-refresh otomatis, tidak perlu copy-paste access token.
+- **Keandalan**: retry otomatis saat session basi, retry dengan backoff saat kena rate limit (429), caching ringan untuk master data, dan log error yang jelas tanpa membocorkan token.
+
+## Daftar tools
+
+| Tool | Kegunaan | Endpoint Accurate |
+| ---- | -------- | ----------------- |
+| `list_items` | Daftar barang/jasa + stok | `item/list.do`, `item/list-stock.do` |
+| `get_item_detail` | Detail satu barang/jasa | `item/detail.do` |
+| `list_sales_invoices` | Daftar faktur penjualan | `sales-invoice/list.do` |
+| `list_purchase_invoices` | Daftar faktur pembelian | `purchase-invoice/list.do` |
+| `profit_loss_report` | Laporan laba rugi | `glaccount/get-pl-account-amount.do` |
+| `cash_flow_report` | Saldo kas & bank | `glaccount/get-bs-account-amount.do` |
+| `accounts_receivable_aging` | Umur piutang per jatuh tempo | `sales-invoice/list.do` (belum lunas) |
 
 ## Kebutuhan
 
@@ -137,7 +154,19 @@ Catatan: jawaban AI sebaiknya **selalu memanggil tool** (`list_items`,
 `get_item_detail`, `list_sales_invoices`, dll.) supaya datanya asli dari Accurate,
 bukan perkiraan. Kalau AI menjawab tanpa memanggil tool, minta dia memakai tool.
 
-## 7. Pesan error yang dikenal (hasil validasi fase 1)
+## 7. Referensi konfigurasi (`.env`)
+
+| Variabel | Wajib? | Keterangan |
+| -------- | ------ | ---------- |
+| `ACCURATE_CLIENT_ID` | untuk mode OAuth | Client ID aplikasi dari area developer Accurate |
+| `ACCURATE_CLIENT_SECRET` | untuk mode OAuth | Client Secret aplikasi |
+| `ACCURATE_ACCESS_TOKEN` | mode token statis | Access Token manual (fallback kalau belum `bun run login`) |
+| `ACCURATE_DB_ID` | opsional | ID database/perusahaan yang dipakai; kosong = database pertama |
+| `ACCURATE_REDIRECT_URI` | opsional | Redirect URI OAuth; default `http://localhost:8000/callback` |
+| `ACCURATE_SCOPE` | opsional | Scope OAuth; default `item_view sales_invoice_view purchase_invoice_view` |
+| `ACCURATE_CREDENTIALS_PATH` | opsional | Lokasi file kredensial OAuth; default `~/.accurate-mcp/credentials.json` |
+
+## 8. Pesan error yang dikenal
 
 Error mentah dari Accurate API sudah dipetakan ke pesan ramah di
 `src/accurate-client.ts`:
@@ -154,13 +183,26 @@ Error mentah dari Accurate API sudah dipetakan ke pesan ramah di
 | HTTP 429 (rate limit)                   | Terlalu banyak permintaan ke Accurate (rate limit). Coba lagi beberapa saat. |
 | HTTP 5xx                                | Server Accurate sedang bermasalah (HTTP xxx). Coba lagi nanti.         |
 
+## 9. Demo & screenshot
+
+Jalankan `bun run demo` untuk menampilkan transkrip "pertanyaan → jawaban" dari
+seluruh tools dengan data Accurate sungguhan (butuh login + database aktif):
+
+```bash
+bun run demo
+```
+
+Transkrip ini bisa kamu pakai sebagai bahan screenshot atau video singkat
+pemakaian di Claude Desktop.
+
 ## Struktur project
 
 ```
 src/
-  accurate-client.ts   # auth, session/host management, HTTP calls
+  accurate-client.ts   # auth, session/host management, HTTP calls, cache & retry
   oauth.ts              # OAuth flow otomatis (login, refresh token, kredensial)
   login.ts              # CLI `bun run login`
+  demo.ts               # CLI `bun run demo` (transkrip untuk screenshot/video)
   tools/index.ts        # definisi tools MCP (list_items, laporan, dll)
   tools/report-utils.ts # helper murni laporan (tanggal, laba rugi, aging)
   index.ts              # entry point, wiring stdio server
@@ -173,15 +215,35 @@ src/
   jadi ini sudah tertangani — tapi jangan set `redirect: "manual"` di tempat lain.
 - **Session basi**: kalau dapat error 401, client akan otomatis buka ulang
   database dan retry sekali.
-- **Rate limit**: Accurate membatasi jumlah pemanggilan API. Kalau nanti
-  banyak dipakai, tambahkan caching sederhana di `AccurateClient.call()`.
+- **Rate limit**: Accurate membatasi jumlah pemanggilan API. Server sudah
+  melakukan retry dengan backoff saat kena HTTP 429, dan master data di-cache
+  ringan biar tidak boros panggilan.
 - Access token bisa bersifat personal (satu user, satu akun Accurate) via
   `bun run login` yang menyimpan token di `~/.accurate-mcp/credentials.json`
   (di luar repo). Token di-refresh otomatis saat kedaluwarsa. Untuk versi
   multi-user/hosted, tetap perlu redesign ke arah OAuth per-request.
 
-## Langkah selanjutnya
+## FAQ
 
-- Evaluasi tools mana yang paling sering dipakai (server sudah mencatat pemakaian
-  tiap tool dan menampilkannya ke stderr saat berhenti) sebelum menambah tools baru.
-- Fase 5: publish sebagai open source (GitHub, lisensi MIT, direktori MCP server).
+**Kenapa `list_purchase_invoices` error soal scope?**
+Token yang tersimpan belum punya scope `purchase_invoice_view`. Jalankan
+`bun run login` sekali lagi untuk meminta scope baru.
+
+**Data AI tidak sama dengan yang di Accurate?**
+Pastikan AI memanggil tool (bukan menebak). Kalau jawaban datang tanpa memanggil
+tool, minta dia memakai tool yang tersedia.
+
+**Stok barang tidak muncul di `list_items`?**
+Stok diambil dari endpoint terpisah (`item/list-stock.do`) dan di-cache 1 menit.
+Kalau baru saja ada transaksi, tunggu sebentar atau mulai ulang proses server.
+
+## Berkontribusi
+
+- Laporkan bug atau minta fitur lewat [Issues](https://github.com/[username]/accurate-mcp-server/issues).
+- Pull request dipersilakan. Jalankan `bun test` dan `bun run typecheck` sebelum
+  mengirim PR.
+- Komentar, pesan error, dan deskripsi tool ditulis dalam Bahasa Indonesia.
+
+## Lisensi
+
+[MIT](LICENSE)

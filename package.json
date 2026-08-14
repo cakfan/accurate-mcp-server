@@ -1,13 +1,33 @@
 {
   "name": "accurate-mcp-server",
   "version": "0.1.0",
-  "description": "MCP server that connects an AI assistant to Accurate Online (accounting) data",
+  "description": "MCP server yang menghubungkan AI assistant ke data Accurate Online (barang, faktur, laporan keuangan) dalam bahasa natural",
   "type": "module",
   "private": true,
+  "license": "MIT",
+  "author": "[Nama Kamu / Username GitHub]",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/[username]/accurate-mcp-server.git"
+  },
+  "bugs": {
+    "url": "https://github.com/[username]/accurate-mcp-server/issues"
+  },
+  "homepage": "https://github.com/[username]/accurate-mcp-server#readme",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "accurate",
+    "accurate-online",
+    "accounting",
+    "claude",
+    "model-context-protocol"
+  ],
   "scripts": {
     "start": "bun run src/index.ts",
     "dev": "bun --watch run src/index.ts",
     "login": "bun run src/login.ts",
+    "demo": "bun run src/demo.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
