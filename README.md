@@ -239,7 +239,7 @@ Kalau baru saja ada transaksi, tunggu sebentar atau mulai ulang proses server.
 
 ## Berkontribusi
 
-- Laporkan bug atau minta fitur lewat [Issues](https://github.com/[username]/accurate-mcp-server/issues).
+- Laporkan bug atau minta fitur lewat [Issues](https://github.com/cakfan/accurate-mcp-server/issues).
 - Pull request dipersilakan. Jalankan `bun test` dan `bun run typecheck` sebelum
   mengirim PR.
 - Komentar, pesan error, dan deskripsi tool ditulis dalam Bahasa Indonesia.

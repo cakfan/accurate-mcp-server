@@ -1,13 +1,13 @@
 # Persiapan publish & pendaftaran direktori MCP
 
 Panduan ini dipakai **setelah repo di-push ke GitHub** (push dilakukan manual).
-Semua placeholder `[username]` harus diganti lebih dulu.
+Placeholder sudah diganti dengan username GitHub `cakfan`.
 
 ## 1. Checklist sebelum push
 
-- [ ] Isi nama di `LICENSE` (baris `Copyright (c) 2026 ...`).
-- [ ] Ganti semua `[username]` di `package.json` (repository, bugs, homepage, author).
-- [ ] Ganti `[username]` di `README.md` (tautan Issues di bagian Berkontribusi).
+- [x] Isi nama di `LICENSE` (baris `Copyright (c) 2026 cakfan`).
+- [x] Ganti semua `[username]` di `package.json` (repository, bugs, homepage, author).
+- [x] Ganti `[username]` di `README.md` (tautan Issues di bagian Berkontribusi).
 - [ ] Set **GitHub Topics** di halaman repo: `mcp`, `mcp-server`, `accurate`,
       `accurate-online`, `accounting`, `claude`, `model-context-protocol`, `bun`.
 - [ ] Pastikan `README.md`, `LICENSE`, dan `.env.example` ikut ter-push
@@ -30,7 +30,7 @@ Semua placeholder `[username]` harus diganti lebih dulu.
 
 **Tags/keywords:** `mcp`, `mcp-server`, `accurate`, `accurate-online`, `accounting`, `claude`, `bun`, `indonesia`
 
-**Repo URL (contoh):** `https://github.com/[username]/accurate-mcp-server`
+**Repo URL (contoh):** `https://github.com/cakfan/accurate-mcp-server`
 
 ## 3. Daftar direktori/komunitas MCP
 
@@ -38,7 +38,7 @@ Semua placeholder `[username]` harus diganti lebih dulu.
 1. Buka repo <https://github.com/punkpeye/awesome-mcp-servers>.
 2. Buat PR menambahkan satu baris ke bagian yang relevan di `README.md`:
    ```md
-   - [Accurate Online MCP Server](https://github.com/[username]/accurate-mcp-server) — MCP server untuk data Accurate Online (barang, faktur, laporan keuangan) dalam bahasa natural.
+   - [Accurate Online MCP Server](https://github.com/cakfan/accurate-mcp-server) — MCP server untuk data Accurate Online (barang, faktur, laporan keuangan) dalam bahasa natural.
    ```
 3. Isi PR dengan: nama server, deskripsi singkat, link repo. Maintainer akan review.
 

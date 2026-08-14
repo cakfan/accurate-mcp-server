@@ -5,15 +5,15 @@
   "type": "module",
   "private": true,
   "license": "MIT",
-  "author": "[Nama Kamu / Username GitHub]",
+  "author": "cakfan",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/[username]/accurate-mcp-server.git"
+    "url": "git+https://github.com/cakfan/accurate-mcp-server.git"
   },
   "bugs": {
-    "url": "https://github.com/[username]/accurate-mcp-server/issues"
+    "url": "https://github.com/cakfan/accurate-mcp-server/issues"
   },
-  "homepage": "https://github.com/[username]/accurate-mcp-server#readme",
+  "homepage": "https://github.com/cakfan/accurate-mcp-server#readme",
   "keywords": [
     "mcp",
     "mcp-server",
