@@ -26,7 +26,7 @@ function makeConfig(overrides?: Partial<OAuthConfig>): OAuthConfig {
     clientId: "cid",
     clientSecret: "secret",
     redirectUri: "http://localhost:8000/callback",
-    scope: "item_view sales_invoice_view",
+    scope: "item_view sales_invoice_view purchase_invoice_view",
     credentialsPath: join(tmpdir(), "accurate-mcp-oauth-test-credentials.json"),
     ...overrides,
   };
@@ -60,7 +60,7 @@ describe("loadOAuthConfig", () => {
     });
     expect(config?.clientId).toBe("cid");
     expect(config?.redirectUri).toBe("http://localhost:8000/callback");
-    expect(config?.scope).toBe("item_view sales_invoice_view");
+    expect(config?.scope).toBe("item_view sales_invoice_view purchase_invoice_view");
     expect(config?.credentialsPath).toBe(
       join(homedir(), ".accurate-mcp", "credentials.json"),
     );
@@ -119,7 +119,9 @@ describe("buildAuthorizeUrl", () => {
       "http://localhost:8000/callback",
     );
     expect(url.searchParams.get("response_type")).toBe("code");
-    expect(url.searchParams.get("scope")).toBe("item_view sales_invoice_view");
+    expect(url.searchParams.get("scope")).toBe(
+      "item_view sales_invoice_view purchase_invoice_view",
+    );
     expect(url.searchParams.get("state")).toBe("state-1");
   });
 });

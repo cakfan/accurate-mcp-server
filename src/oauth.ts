@@ -49,7 +49,9 @@ export function loadOAuthConfig(env: Record<string, string | undefined> = proces
     clientSecret,
     redirectUri:
       env.ACCURATE_REDIRECT_URI?.trim() || "http://localhost:8000/callback",
-    scope: env.ACCURATE_SCOPE?.trim() || "item_view sales_invoice_view",
+    scope:
+      env.ACCURATE_SCOPE?.trim() ||
+      "item_view sales_invoice_view purchase_invoice_view",
     credentialsPath:
       env.ACCURATE_CREDENTIALS_PATH?.trim() ||
       join(homedir(), ".accurate-mcp", "credentials.json"),

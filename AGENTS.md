@@ -42,6 +42,7 @@ src/
   oauth.ts              # OAuth flow (authorize, exchange code, refresh token, kredensial)
   login.ts              # CLI `bun run login`
   tools/index.ts        # definisi tools MCP + register ke server
+  tools/report-utils.ts # helper murni laporan (tanggal, laba rugi, aging) — wajib diuji
 .env.example            # template konfigurasi (copy ke .env)
 ```
 

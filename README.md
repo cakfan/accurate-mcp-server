@@ -1,9 +1,11 @@
 # accurate-mcp-server
 
 MCP server yang menghubungkan AI assistant (Claude, dll) ke data Accurate Online —
-supaya bisa ditanya langsung soal stok barang dan faktur penjualan dalam bahasa natural.
+supaya bisa ditanya langsung soal stok barang, faktur, dan laporan keuangan dalam bahasa natural.
 
-Status: MVP + OAuth flow otomatis. 3 tools: `list_items`, `get_item_detail`, `list_sales_invoices`.
+Status: MVP + OAuth flow otomatis + laporan Fase 3. Tools: `list_items`, `get_item_detail`,
+`list_sales_invoices`, `list_purchase_invoices`, `profit_loss_report`, `cash_flow_report`,
+`accounts_receivable_aging`.
 
 ## Kebutuhan
 
@@ -47,6 +49,10 @@ bun run login
    disimpan di `~/.accurate-mcp/credentials.json`. Refresh token dipakai otomatis
    saat access token kedaluwarsa, jadi kamu cukup login sekali.
 
+   Scope default yang diminta: `item_view sales_invoice_view purchase_invoice_view`.
+   Kalau sudah pernah login dengan scope lama dan `list_purchase_invoices` error
+   soal scope, jalankan `bun run login` sekali lagi untuk memperbarui izin.
+
 > Kalau redirect URI / scope ingin berbeda, set `ACCURATE_REDIRECT_URI` dan
 > `ACCURATE_SCOPE` di `.env` — redirect URI harus sama persis dengan yang
 > didaftarkan di area developer.
@@ -54,8 +60,8 @@ bun run login
 ## 3. Dapatkan Access Token dari Accurate Online (cara manual)
 
 Alternatif jika tidak mau pakai OAuth otomatis: ikuti alur OAuth 2.0 standar
-Accurate untuk mendapat **Access Token** — pilih scope minimal yang dibutuhkan
-MVP ini: `item_view`, `sales_invoice_view`. Lalu isi di `.env`:
+Accurate untuk mendapat **Access Token** — pilih scope minimal yang dibutuhkan:
+`item_view`, `sales_invoice_view`, `purchase_invoice_view`. Lalu isi di `.env`:
 
 ```
 ACCURATE_ACCESS_TOKEN=<access token kamu>
@@ -109,8 +115,7 @@ atau *"tampilkan 5 faktur penjualan terbaru"*.
 
 ## 6. Contoh pertanyaan untuk diuji
 
-Contoh pertanyaan natural language yang bisa dicoba di Claude Desktop (fase
-validasi):
+Contoh pertanyaan natural language yang bisa dicoba di Claude Desktop:
 
 1. "Barang apa saja yang stoknya mau habis?"
 2. "Cek stok barang X" — ganti X dengan nama barang.
@@ -122,9 +127,13 @@ validasi):
 8. "Detail barang dengan no 002?"
 9. "Barang apa yang paling banyak stoknya?"
 10. "Berapa total penjualan bulan ini?"
+11. "Tampilkan 5 faktur pembelian terbaru."
+12. "Berapa laba bersih bulan ini?" (pakai `profit_loss_report`)
+13. "Berapa saldo kas dan bank saya?" (pakai `cash_flow_report`)
+14. "Berapa piutang yang sudah lewat jatuh tempo?" (pakai `accounts_receivable_aging`)
 
 Catatan: jawaban AI sebaiknya **selalu memanggil tool** (`list_items`,
-`get_item_detail`, `list_sales_invoices`) supaya datanya asli dari Accurate,
+`get_item_detail`, `list_sales_invoices`, dll.) supaya datanya asli dari Accurate,
 bukan perkiraan. Kalau AI menjawab tanpa memanggil tool, minta dia memakai tool.
 
 ## 7. Pesan error yang dikenal (hasil validasi fase 1)
@@ -151,7 +160,8 @@ src/
   accurate-client.ts   # auth, session/host management, HTTP calls
   oauth.ts              # OAuth flow otomatis (login, refresh token, kredensial)
   login.ts              # CLI `bun run login`
-  tools/index.ts        # definisi tools MCP (list_items, dll)
+  tools/index.ts        # definisi tools MCP (list_items, laporan, dll)
+  tools/report-utils.ts # helper murni laporan (tanggal, laba rugi, aging)
   index.ts              # entry point, wiring stdio server
 ```
 
@@ -171,5 +181,6 @@ src/
 
 ## Langkah selanjutnya
 
-- Tambah tools untuk laporan kas & bank, laba rugi.
-- Tambah caching ringan biar nggak kena rate limit.
+- Tambah caching ringan biar nggak kena rate limit (Fase 4).
+- Evaluasi tools mana yang paling sering dipakai (server sudah mencatat pemakaian
+  tiap tool dan menampilkannya ke stderr saat berhenti) sebelum menambah tools baru.
